@@ -1,12 +1,15 @@
 import math
 from itertools import combinations
 import networkx as nx
-import pingouin   # adds data.pcorr()
+import pingouin
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 from scipy import stats
 from statsmodels.stats.multitest import multipletests
+import statsmodels.api as sm
+from statsmodels.stats.diagnostic import het_breuschpagan, linear_reset
+from statsmodels.stats.stattools import jarque_bera
 from ucimlrepo import fetch_ucirepo
 
 
@@ -245,6 +248,123 @@ def partial_correlation(data):
     results.to_csv("partial_correlations.csv", index=False)
     return results
 
+# ---------------------------------------------------------
+# 5. Vícerozměrný regresní model
+# ---------------------------------------------------------
+def regression_model(data):
+    y = data["quality"]
+    X = data.drop(columns="quality")
+    X = sm.add_constant(X)          # adds the intercept column
+
+    model = sm.OLS(y, X).fit()
+    print(model.summary())
+
+    # --- coefficient table ---
+    intervals = model.conf_int(alpha=0.05)
+
+    table = pd.DataFrame()
+    table["estimate"] = model.params
+    table["ci_low"] = intervals[0]
+    table["ci_high"] = intervals[1]
+    table["p_value"] = model.pvalues
+    # effect of a change by one standard deviation, to compare predictors
+    table["effect_of_1_sd"] = model.params * X.std()
+
+    print("\nCoefficients:")
+    print(table.to_string())
+    table.to_csv("regression_coefficients.csv")
+
+    print("\nR2:", round(model.rsquared, 3))
+    print("Adjusted R2:", round(model.rsquared_adj, 3))
+
+    # --- tests of assumptions ---
+    residuals = model.resid
+    fitted = model.fittedvalues
+
+    jb_stat, jb_p, skew, kurtosis = jarque_bera(residuals)
+    print("\nNormality (Jarque-Bera) p =", jb_p, "| skew =", round(skew, 3), "| kurtosis =", round(kurtosis, 3))
+
+    bp_stat, bp_p, f_stat, f_p = het_breuschpagan(residuals, X)
+    print("Homoskedasticity (Breusch-Pagan) p =", bp_p)
+
+    reset = linear_reset(model, power=2, use_f=True)
+    print("Linearity (RESET) p =", float(reset.pvalue))
+
+    # standard errors that stay valid with non-constant variance
+    robust = model.get_robustcov_results(cov_type="HC3")
+    print("\nSame model with robust (HC3) standard errors:")
+    print(robust.summary().tables[1])
+
+    # --- influential observations ---
+    influence = model.get_influence()
+
+    points = pd.DataFrame(index=data.index)
+    points["leverage"] = influence.hat_matrix_diag
+    points["cooks_distance"] = influence.cooks_distance[0]
+    points["standardized_residual"] = influence.resid_studentized_internal
+
+    n = len(data)
+    parameters = len(model.params)
+    cooks_limit = 4 / n
+    leverage_limit = 2 * parameters / n
+
+    influential = points[points["cooks_distance"] > cooks_limit]
+    print("\nCook's distance above 4/n:", len(influential))
+    print("Leverage above 2p/n:", (points["leverage"] > leverage_limit).sum())
+
+    print("\nMost influential wines:")
+    top = points.sort_values("cooks_distance", ascending=False).head(5)
+    print(top.to_string())
+    print(data.loc[top.index].to_string())
+
+    # how much do coefficients change without the 5 most influential wines?
+    smaller_model = sm.OLS(y.drop(top.index), X.drop(top.index)).fit()
+    comparison = pd.DataFrame()
+    comparison["all_data"] = model.params
+    comparison["without_top_5"] = smaller_model.params
+    print("\nSensitivity to the 5 most influential wines:")
+    print(comparison.to_string())
+
+    # --- diagnostic plots ---
+    plt.figure(figsize=(14, 10))
+
+    plt.subplot(2, 2, 1)
+    sns.regplot(x=fitted, y=residuals, lowess=True,
+                scatter_kws={"s": 8, "alpha": 0.3}, line_kws={"color": "red"})
+    plt.xlabel("Fitted values")
+    plt.ylabel("Residuals")
+    plt.title("Residuals vs fitted")
+
+    plt.subplot(2, 2, 2)
+    stats.probplot(residuals, dist="norm", plot=plt)
+    plt.title("Q-Q plot of residuals")
+
+    plt.subplot(2, 2, 3)
+    plt.scatter(points["leverage"], points["standardized_residual"], s=8, alpha=0.3)
+    plt.axvline(leverage_limit, color="red", linestyle="--")
+    plt.xlabel("Leverage")
+    plt.ylabel("Standardized residual")
+    plt.title("Leverage vs residuals")
+
+    plt.subplot(2, 2, 4)
+    plt.scatter(range(n), points["cooks_distance"], s=8)
+    plt.axhline(cooks_limit, color="red", linestyle="--")
+    plt.xlabel("Observation")
+    plt.ylabel("Cook's distance")
+    plt.title("Cook's distance")
+
+    plt.tight_layout()
+    plt.savefig("regression_diagnostics.png", dpi=150)
+    plt.show()
+
+    # --- linearity: one plot per predictor ---
+    figure = plt.figure(figsize=(14, 18))
+    sm.graphics.plot_partregress_grid(model, fig=figure)
+    plt.savefig("partial_regression.png", dpi=150)
+    plt.show()
+
+    return model
+
 
 # ---------------------------------------------------------
 # Run
@@ -252,3 +372,4 @@ def partial_correlation(data):
 white = load_data()
 pairs = pairwise_dependence(white)
 partial = partial_correlation(white)
+model = regression_model(white)

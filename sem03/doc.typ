@@ -9,3 +9,8 @@ Souvislost s kvalitou. Nejsilněji s hodnocením souvisí [ ], [ ] a [ ]. Jde o 
 
 = k bodu 3
 Párová korelace mezi [ ] a kvalitou je [ ], parciální však [ ]. Párový vztah tedy z velké části [zprostředkovávají / zakrývají] ostatní proměnné, zejména [ ]. Geometricky: po odečtení toho, co z obou proměnných vysvětlí ostatní, svírají zbytky jiný úhel než původní vektory.
+
+= k bodu 5
+Model vysvětluje [ ] % variability kvality (upravené R² = [ ]). Významné jsou zejména [ ]. Zvýšení [proměnné] o jednu směrodatnou odchylku odpovídá při pevných ostatních proměnných změně kvality o [ ] bodu. Diagnostika ukazuje [ ], proto [ ]. Kvalita je ordinální veličina, lineární model je tedy pouze přiblížením.
+
+
