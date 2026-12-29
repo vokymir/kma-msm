@@ -1,6 +1,7 @@
 import math
 from itertools import combinations
-
+import networkx as nx
+import pingouin   # adds data.pcorr()
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
@@ -156,7 +157,98 @@ def pairwise_dependence(data):
 
 
 # ---------------------------------------------------------
+# 3. Parciální korelace
+# ---------------------------------------------------------
+def partial_correlation(data):
+    pearson = data.corr(method="pearson")
+    partial = data.pcorr()          # each pair with all other columns held fixed
+
+    n = len(data)
+    controls = len(data.columns) - 2
+    degrees = n - 2 - controls
+
+    # --- compare pairwise and partial for every pair ---
+    rows = []
+    for first, second in combinations(data.columns, 2):
+        r_pair = pearson.loc[first, second]
+        r_partial = partial.loc[first, second]
+
+        # t-test of H0: partial correlation = 0
+        t = r_partial * math.sqrt(degrees / (1 - r_partial ** 2))
+        p_value = 2 * stats.t.sf(abs(t), degrees)
+
+        row = {
+            "x": first,
+            "y": second,
+            "pearson": r_pair,
+            "partial": r_partial,
+            "change": abs(r_partial - r_pair),
+            "sign_flip": r_pair * r_partial < 0,
+            "p_partial": p_value,
+        }
+        rows.append(row)
+
+    results = pd.DataFrame(rows)
+
+    significant, corrected_p, _, _ = multipletests(results["p_partial"], alpha=0.05, method="holm")
+    results["p_partial_holm"] = corrected_p
+    results["significant"] = significant
+
+    print("\nBiggest changes after removing the other variables:")
+    print(results.sort_values("change", ascending=False).head(10).to_string(index=False))
+
+    print("\nPairs involving quality:")
+    quality_rows = results[results["y"] == "quality"]
+    print(quality_rows.sort_values("change", ascending=False).to_string(index=False))
+
+    # --- two heatmaps side by side ---
+    plt.figure(figsize=(20, 8))
+
+    plt.subplot(1, 2, 1)
+    sns.heatmap(pearson, vmin=-1, vmax=1, cmap="coolwarm", annot=True, fmt=".2f")
+    plt.title("Pairwise (Pearson)")
+
+    plt.subplot(1, 2, 2)
+    sns.heatmap(partial, vmin=-1, vmax=1, cmap="coolwarm", annot=True, fmt=".2f")
+    plt.title("Partial")
+
+    plt.tight_layout()
+    plt.savefig("partial_heatmaps.png", dpi=150)
+    plt.show()
+
+    # --- network of the stronger partial links ---
+    graph = nx.Graph()
+    graph.add_nodes_from(data.columns)
+
+    for row in rows:
+        if abs(row["partial"]) >= 0.15:
+            graph.add_edge(row["x"], row["y"], value=row["partial"])
+
+    colors = []
+    widths = []
+    for first, second in graph.edges():
+        value = graph[first][second]["value"]
+        if value > 0:
+            colors.append("red")
+        else:
+            colors.append("blue")
+        widths.append(6 * abs(value))
+
+    plt.figure(figsize=(10, 10))
+    nx.draw_networkx(graph, pos=nx.circular_layout(graph), edge_color=colors,
+                     width=widths, node_color="lightgray", node_size=600, font_size=9)
+    plt.title("Partial correlations with |r| >= 0.15 (red +, blue -)")
+    plt.axis("off")
+    plt.savefig("partial_network.png", dpi=150)
+    plt.show()
+
+    results.to_csv("partial_correlations.csv", index=False)
+    return results
+
+
+# ---------------------------------------------------------
 # Run
 # ---------------------------------------------------------
 white = load_data()
 pairs = pairwise_dependence(white)
+partial = partial_correlation(white)
