@@ -6,3 +6,6 @@ Alkohol a hustota. Pearson = [ ], Spearman = [ ]. Vztah je záporný: víno s vy
 Odlehlá pozorování. Po odstranění extrémních hodnot se Pearsonův koeficient změnil o [ ], Spearmanův o [ ]. [Pearsonův koeficient je na extrémy citlivější.]
 
 Souvislost s kvalitou. Nejsilněji s hodnocením souvisí [ ], [ ] a [ ]. Jde o souvislost, nikoli důkaz příčinného vlivu.
+
+= k bodu 3
+Párová korelace mezi [ ] a kvalitou je [ ], parciální však [ ]. Párový vztah tedy z velké části [zprostředkovávají / zakrývají] ostatní proměnné, zejména [ ]. Geometricky: po odečtení toho, co z obou proměnných vysvětlí ostatní, svírají zbytky jiný úhel než původní vektory.
