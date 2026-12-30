@@ -13,4 +13,8 @@ Párová korelace mezi [ ] a kvalitou je [ ], parciální však [ ]. Párový vz
 = k bodu 5
 Model vysvětluje [ ] % variability kvality (upravené R² = [ ]). Významné jsou zejména [ ]. Zvýšení [proměnné] o jednu směrodatnou odchylku odpovídá při pevných ostatních proměnných změně kvality o [ ] bodu. Diagnostika ukazuje [ ], proto [ ]. Kvalita je ordinální veličina, lineární model je tedy pouze přiblížením.
 
+= k bodu 6
+Multikolinearitu jsme posoudili pomocí VIF a čísla podmíněnosti. Nejvyšší VIF má [ ] ([ ]), jeho směrodatná chyba je tedy asi [√VIF]krát větší než u nekorelovaných regresorů. Číslo podmíněnosti je [ ]. To odpovídá silným párovým i parciálním korelacím mezi [ ] (body 2 a 3). Odhady zůstávají nestranné, ale mají velký rozptyl a mohou měnit znaménko; predikce tím trpí mnohem méně. Po vyřazení [ ] se směrodatné chyby [ ] a upravené R² se změnilo z [ ] na [ ].
 
+= k bodu 7
+Proměnné jsme vybírali krokovou regresí (AIC, BIC) a metodou lasso, doplnili jsme hřebenovou regresi. Parametr penalizace jsme volili 10násobnou křížovou validací na trénovacích datech (75 %). Model [ ] používá [ ] z 11 proměnných a na testovacích datech má RMSE [ ] oproti [ ] u plného modelu. Jako výsledný volíme [ ], protože [ ].

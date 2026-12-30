@@ -1,6 +1,11 @@
 import math
+from sklearn.linear_model import Lasso, Ridge
+from sklearn.model_selection import GridSearchCV, KFold, train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from itertools import combinations
 import networkx as nx
+import numpy as np    
 import pingouin
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -365,6 +370,267 @@ def regression_model(data):
 
     return model
 
+# ---------------------------------------------------------
+# 6. Multikolinearita
+# ---------------------------------------------------------
+def multicollinearity(data):
+    predictors = data.drop(columns="quality")
+    names = list(predictors.columns)
+
+    # --- VIF: predict each predictor from all the others ---
+    rows = []
+    for name in names:
+        target = predictors[name]
+        others = sm.add_constant(predictors.drop(columns=name))
+        r2 = sm.OLS(target, others).fit().rsquared
+        vif = 1 / (1 - r2)
+
+        row = {
+            "predictor": name,
+            "r2_from_others": r2,
+            "VIF": vif,
+            "std_error_inflation": math.sqrt(vif),
+        }
+        rows.append(row)
+
+    vif_table = pd.DataFrame(rows).sort_values("VIF", ascending=False)
+    print("\nVIF:")
+    print(vif_table.to_string(index=False))
+
+    # --- condition number (of the standardised predictors) ---
+    matrix = predictors.corr()
+    eigenvalues, eigenvectors = np.linalg.eigh(matrix)    # sorted from smallest
+
+    condition_number = math.sqrt(max(eigenvalues) / min(eigenvalues))
+    print("\nEigenvalues:", eigenvalues.round(4))
+    print("Condition number:", round(condition_number, 2))
+
+    # which predictors form the thinnest direction of the data cloud?
+    directions = pd.DataFrame(eigenvectors, index=names)
+    print("\nWeights in the direction with the smallest eigenvalue:")
+    print(directions[0].sort_values(key=abs, ascending=False).round(2))
+
+    # --- link to points 2 and 3 ---
+    partial = data.pcorr()
+
+    print("\nStrongly correlated predictors (|r| > 0.5):")
+    for first, second in combinations(names, 2):
+        r_pair = matrix.loc[first, second]
+        if abs(r_pair) > 0.5:
+            r_partial = partial.loc[first, second]
+            print(f"  {first} - {second}: pairwise = {r_pair:.2f}, partial = {r_partial:.2f}")
+
+    # --- impact on estimates: refit without the worst predictor ---
+    worst = vif_table["predictor"].iloc[0]
+    y = data["quality"]
+
+    full = sm.OLS(y, sm.add_constant(predictors)).fit()
+    reduced = sm.OLS(y, sm.add_constant(predictors.drop(columns=worst))).fit()
+
+    comparison = pd.DataFrame()
+    comparison["coef_full"] = full.params
+    comparison["coef_without"] = reduced.params
+    comparison["se_full"] = full.bse
+    comparison["se_without"] = reduced.bse
+
+    print("\nModel with and without", worst)
+    print(comparison.to_string())
+    print("Adjusted R2:", round(full.rsquared_adj, 4), "->", round(reduced.rsquared_adj, 4))
+
+    # --- plots ---
+    plt.figure(figsize=(18, 7))
+
+    plt.subplot(1, 2, 1)
+    sns.heatmap(matrix, vmin=-1, vmax=1, cmap="coolwarm", annot=True, fmt=".2f")
+    plt.title("Correlation matrix of predictors")
+
+    plt.subplot(1, 2, 2)
+    plt.barh(vif_table["predictor"], vif_table["VIF"])
+    plt.axvline(5, color="orange", linestyle="--")
+    plt.axvline(10, color="red", linestyle="--")
+    plt.gca().invert_yaxis()
+    plt.title("VIF")
+
+    plt.tight_layout()
+    plt.savefig("multicollinearity.png", dpi=150)
+    plt.show()
+
+    vif_table.to_csv("vif.csv", index=False)
+    return vif_table
+
+# ---------------------------------------------------------
+# 7. Výběr proměnných a srovnání modelů
+# ---------------------------------------------------------
+def variable_selection(data):
+    # identical rows could land in both train and test, so remove them
+    data = data.drop_duplicates()
+
+    y = data["quality"]
+    X = data.drop(columns="quality")
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=2026)
+    names = list(X.columns)
+    n = len(y_train)
+
+    # --- stepwise regression ---
+    def fit_ols(columns):
+        design = X_train[columns].copy()
+        design.insert(0, "const", 1.0)
+        return sm.OLS(y_train, design).fit()
+
+    def stepwise(criterion):          # "aic" or "bic"
+        chosen = []
+        best_score = getattr(fit_ols(chosen), criterion)
+
+        while True:
+            best_columns = None
+            for name in names:
+                if name in chosen:
+                    columns = [other for other in chosen if other != name]   # try removing
+                else:
+                    columns = chosen + [name]                                # try adding
+
+                score = getattr(fit_ols(columns), criterion)
+                if score < best_score:
+                    best_score = score
+                    best_columns = columns
+
+            if best_columns is None:        # no step helps any more
+                return chosen
+            chosen = best_columns
+
+    # --- lasso and ridge, penalty chosen by cross-validation ---
+    folds = KFold(n_splits=10, shuffle=True, random_state=2026)
+
+    lasso_alphas = [10 ** (i / 10) for i in range(-40, 1)]    # 0.0001 ... 1
+    ridge_alphas = [10 ** (i / 10) for i in range(-20, 41)]   # 0.01 ... 10000
+
+    def search(model, parameter, alphas):
+        pipeline = make_pipeline(StandardScaler(), model)
+        grid = GridSearchCV(pipeline, {parameter: alphas}, cv=folds,
+                            scoring="neg_root_mean_squared_error")
+        grid.fit(X_train, y_train)
+        return grid
+
+    lasso = search(Lasso(max_iter=10000), "lasso__alpha", lasso_alphas)
+    ridge = search(Ridge(), "ridge__alpha", ridge_alphas)
+
+    def cv_table(grid, parameter):
+        table = pd.DataFrame()
+        table["alpha"] = [float(a) for a in grid.cv_results_["param_" + parameter]]
+        table["rmse"] = -grid.cv_results_["mean_test_score"]
+        table["std_error"] = grid.cv_results_["std_test_score"] / math.sqrt(10)
+        return table
+
+    lasso_cv = cv_table(lasso, "lasso__alpha")
+    ridge_cv = cv_table(ridge, "ridge__alpha")
+
+    # one-standard-error rule: the simplest lasso that is nearly as good as the best
+    best_row = lasso_cv.loc[lasso_cv["rmse"].idxmin()]
+    limit = best_row["rmse"] + best_row["std_error"]
+    simple_alpha = lasso_cv[lasso_cv["rmse"] <= limit]["alpha"].max()
+
+    lasso_simple = make_pipeline(StandardScaler(), Lasso(alpha=simple_alpha, max_iter=10000))
+    lasso_simple.fit(X_train, y_train)
+
+    # --- compare all models with the same formulas ---
+    results = []
+    predictions = {}
+
+    def evaluate(label, train_prediction, test_prediction, variables, parameters):
+        rss = ((y_train - train_prediction) ** 2).sum()
+        tss = ((y_train - y_train.mean()) ** 2).sum()
+        r2 = 1 - rss / tss
+
+        row = {
+            "model": label,
+            "variables": variables,
+            "R2_adj": 1 - (1 - r2) * (n - 1) / (n - parameters),
+            "AIC": n * math.log(rss / n) + 2 * parameters,
+            "BIC": n * math.log(rss / n) + math.log(n) * parameters,
+            "test_RMSE": math.sqrt(((y_test - test_prediction) ** 2).mean()),
+        }
+        results.append(row)
+        predictions[label] = test_prediction
+
+    for label, columns in [("full", names),
+                           ("stepwise AIC", stepwise("aic")),
+                           ("stepwise BIC", stepwise("bic"))]:
+        model = fit_ols(columns)
+        design = X_test[columns].copy()
+        design.insert(0, "const", 1.0)
+        evaluate(label, model.fittedvalues, model.predict(design), len(columns), len(columns) + 1)
+        print("\n" + label, "uses:", columns)
+
+    coefficients = pd.DataFrame(index=names)
+
+    for label, model in [("lasso CV", lasso.best_estimator_), ("lasso 1-SE", lasso_simple)]:
+        coefficients[label] = model[-1].coef_
+        used = (coefficients[label] != 0).sum()
+        evaluate(label, model.predict(X_train), model.predict(X_test), used, used + 1)
+
+    # ridge keeps every variable, so we count its "effective" number of parameters
+    scaled_train = pd.DataFrame(StandardScaler().fit_transform(X_train), columns=names)
+    singular_values = np.linalg.svd(scaled_train, compute_uv=False)
+    ridge_alpha = ridge.best_params_["ridge__alpha"]
+    effective = 1 + sum(d ** 2 / (d ** 2 + ridge_alpha) for d in singular_values)
+
+    coefficients["ridge CV"] = ridge.best_estimator_[-1].coef_
+    evaluate("ridge CV", ridge.predict(X_train), ridge.predict(X_test), len(names), effective)
+
+    table = pd.DataFrame(results)
+    print("\nComparison:")
+    print(table.to_string(index=False))
+    print("\nStandardised coefficients:")
+    print(coefficients.round(3).to_string())
+    print("\nalpha: lasso CV =", lasso.best_params_["lasso__alpha"],
+          "| lasso 1-SE =", simple_alpha, "| ridge =", ridge_alpha)
+
+    # --- plot 1: lasso regularisation path ---
+    path = []
+    for alpha in lasso_alphas:
+        model = Lasso(alpha=alpha, max_iter=10000).fit(scaled_train, y_train)
+        path.append(model.coef_)
+    path = pd.DataFrame(path, columns=names, index=lasso_alphas)
+
+    path.plot(figsize=(10, 6), logx=True)
+    plt.axvline(lasso.best_params_["lasso__alpha"], color="black", linestyle="--")
+    plt.axvline(simple_alpha, color="gray", linestyle=":")
+    plt.xlabel("alpha")
+    plt.ylabel("standardised coefficient")
+    plt.title("Lasso regularisation path")
+    plt.savefig("lasso_path.png", dpi=150)
+    plt.show()
+
+    # --- plot 2: cross-validation error ---
+    plt.figure(figsize=(14, 5))
+    for position, label, cv in [(1, "Lasso", lasso_cv), (2, "Ridge", ridge_cv)]:
+        plt.subplot(1, 2, position)
+        plt.errorbar(cv["alpha"], cv["rmse"], yerr=cv["std_error"])
+        plt.xscale("log")
+        plt.xlabel("alpha")
+        plt.ylabel("CV RMSE")
+        plt.title(label)
+    plt.tight_layout()
+    plt.savefig("cv_error.png", dpi=150)
+    plt.show()
+
+    # --- plot 3: predicted vs actual on test data ---
+    plt.figure(figsize=(15, 9))
+    position = 1
+    for label, prediction in predictions.items():
+        plt.subplot(2, 3, position)
+        plt.scatter(y_test, prediction, s=8, alpha=0.3)
+        plt.plot([3, 9], [3, 9], color="red")
+        plt.xlabel("actual")
+        plt.ylabel("predicted")
+        plt.title(label)
+        position = position + 1
+    plt.tight_layout()
+    plt.savefig("predicted_vs_actual.png", dpi=150)
+    plt.show()
+
+    table.to_csv("model_comparison.csv", index=False)
+    return table
 
 # ---------------------------------------------------------
 # Run
@@ -373,3 +639,5 @@ white = load_data()
 pairs = pairwise_dependence(white)
 partial = partial_correlation(white)
 model = regression_model(white)
+vif_table = multicollinearity(white)
+comparison = variable_selection(white)
