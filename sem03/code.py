@@ -1,3 +1,46 @@
+"""
+KMA/MSM 2026/27 - semestrální práce 3 (zadání na odkazu)
+https://github.com/zcu-sediva/MSM/tree/efb1ba00fb83747412e49ea97efb36e23f639565/ulohy/uloha3
+
+javok@students.zcu.cz --- 30. 12. 2026
+
+Program zkoumá vztahy a vazby v datech Wine Quality (bílé víno, n = 4898),
+kde vysvětlovanou proměnnou je ordinální hodnocení quality (3 až 9) a 11
+spojitých fyzikálně-chemických veličin tvoří prediktory.
+
+Průběh výpočtu (podle bodů zadání):
+  1. Načtení dat z UCI (ucimlrepo, dataset 186), ponechání bílých vín.
+  2. Párové míry závislosti: Pearsonův, Spearmanův a Kendallův koeficient pro
+     všech 66 dvojic, testy významnosti s Holmovou korekcí, Fisherovy intervaly
+     spolehlivosti, vliv odlehlých pozorování, heatmapy a matice bodových grafů.
+  3. Matice parciálních korelací (přes inverzi korelační matice), srovnání
+     s párovými korelacemi, testy významnosti, heatmapy a síť parciálních vazeb.
+  5. Vícerozměrný lineární regresní model: odhady parametrů s 95% intervaly,
+     testy významnosti, R^2 a upravené R^2, kontrola předpokladů (Jarque–Bera,
+     Breusch–Pagan, RESET, Cookova vzdálenost, leverage), robustní chyby HC3
+     a diagnostické grafy.
+  6. Multikolinearita: VIF, číslo podmíněnosti korelační matice prediktorů,
+     propojení s párovými a parciálními korelacemi a dopad vyřazení proměnné
+     s nejvyšším VIF.
+  7. Výběr proměnných a srovnání modelů: kroková regrese (AIC, BIC), lasso
+     a ridge s parametrem penalizace z 10násobné křížové validace na trénovacích
+     datech (75 %), srovnání na testovacích datech (RMSE), regularizační cesta,
+     křížová chyba a graf predikovaných proti skutečným hodnotám.
+
+Zjištěné hodnoty se vypisují na konzoli a výsledné tabulky (CSV) i obrázky
+(PNG) se ukládají do aktuálního adresáře. Text výstupů je česky, kód se drží
+standardních anglických názvů.
+
+Technická poznámka:
+pro nainstalování knihoven použijte příkaz:
+    `pip install -r requirements.txt`
+případně použijte uv nebo pipx
+
+Upozornění:
+s částmi kódu pomáhala umělá inteligence, hlavně s vizualizačními funkcemi
+a konzultací postupu; volbu metod, kontrolu a interpretaci provedl autor.
+"""
+
 import math
 from sklearn.linear_model import Lasso, Ridge
 from sklearn.model_selection import GridSearchCV, KFold, train_test_split
